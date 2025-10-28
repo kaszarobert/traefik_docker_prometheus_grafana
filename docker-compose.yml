@@ -1,0 +1,100 @@
+# https://svenvg.com/posts/host-container-monitoring-with-prometheus/
+services:
+
+  nodeexporter:
+    image: prom/node-exporter
+    container_name: monitoring_nodeexporter
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.rootfs=/rootfs'
+      - '--path.sysfs=/host/sys'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    restart: unless-stopped
+    network_mode: host
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor
+    container_name: monitoring_cadvisor
+    privileged: true
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    environment:
+      - TZ=Europe/Bratislava
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /cgroup:/cgroup:ro
+    command: 
+      - '--housekeeping_interval=15s'
+      - '--docker_only=true'
+    restart: unless-stopped
+    networks:
+      - monitoring
+
+  prometheus:
+    image: prom/prometheus
+    container_name: monitoring_prometheus
+    environment:
+      - TZ=Europe/Amsterdam
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - monitoring_prometheus:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.size=100GB'
+      - '--web.enable-lifecycle'
+    restart: unless-stopped
+    expose:
+      - 9090
+    networks:
+      - monitoring
+      - proxy
+    extra_hosts:       
+      - "host.docker.internal:host-gateway"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.prometheus.rule=Host(`${PROMETHEUS_URL}`)"
+      - "traefik.http.services.prometheus.loadbalancer.server.port=9090"
+      - "traefik.http.routers.prometheus.entrypoints=websecure"
+      - "traefik.http.routers.prometheus.tls.certresolver=letsencrypt"
+
+  grafana:
+    image: grafana/grafana
+    container_name: monitoring_grafana
+    environment:
+      - TZ=Europe/Amsterdam
+    volumes:
+      - monitoring_grafana_data:/var/lib/grafana
+    restart: unless-stopped
+    expose:
+      - 3000
+    networks:
+      - monitoring
+      - proxy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.grafana.rule=Host(`${GRAFANA_URL}`)"
+      - "traefik.http.services.grafana.loadbalancer.server.port=3000"
+      - "traefik.http.routers.grafana.entrypoints=websecure"
+      - "traefik.http.routers.grafana.tls.certresolver=letsencrypt"
+
+volumes:
+  monitoring_prometheus:
+    name: monitoring_prometheus
+  monitoring_grafana_data:
+    name: monitoring_grafana_data
+
+networks:
+  proxy:
+    external: true
+  monitoring:
+    name: monitoring
